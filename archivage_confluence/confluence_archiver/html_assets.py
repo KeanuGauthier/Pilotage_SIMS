@@ -1221,11 +1221,44 @@ def _scope_selector_group(selector_group: str, scope: str = ".wiki-content") -> 
             continue
         sel = re.sub(r"^(?:html\s+)?body(?=\s|[.#:\[>~+]|$)", scope, sel)
         sel = re.sub(r"^html(?=\s|[.#:\[>~+]|$)", scope, sel)
-        if scope in sel:
-            scoped.append(sel)
-        else:
-            scoped.append(f"{scope} {sel}")
+        scoped.append(sel if _already_scoped(sel, scope) else f"{scope} {sel}")
     return ", ".join(dict.fromkeys(scoped))
+
+
+def _already_scoped(sel: str, scope: str) -> bool:
+    """True when *sel* only reaches *scope* or elements inside it (``#main .wiki-content p``).
+
+    The scope must appear as a whole class name outside any ``:not(...)`` / ``[...]``, and no sibling
+    combinator (``~``, ``+``) may follow it: ``.wiki-content ~ div`` or ``.wiki-content-x p`` would
+    style the viewer's own page around the content.
+    """
+    depth = 0
+    last_end = -1
+    i = 0
+    while i < len(sel):
+        ch = sel[i]
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(0, depth - 1)
+        elif depth == 0 and sel.startswith(scope, i):
+            end = i + len(scope)
+            if end == len(sel) or not (sel[end].isalnum() or sel[end] in "-_\\"):
+                last_end = end
+            i = end
+            continue
+        i += 1
+    if last_end < 0:
+        return False
+    depth = 0
+    for ch in sel[last_end:]:
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(0, depth - 1)
+        elif depth == 0 and ch in "~+":
+            return False
+    return True
 
 
 def _clean_declarations(declarations: str, *, is_root_scope: bool = False) -> str:

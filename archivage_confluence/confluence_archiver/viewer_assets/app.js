@@ -481,7 +481,10 @@
   function resolveLocalAsset(rawUrl, context) {
     if (!rawUrl) { return null; }
     var u = String(rawUrl).trim();
-    if (u.indexOf("attachments/") === 0 || u.indexOf("assets/") === 0) { return u; }
+    if (u.indexOf("attachments/") === 0 || u.indexOf("assets/") === 0) {
+      // A file of the archive only: no "..", backslash or scheme that would reach other local files.
+      return /(^|\/)(\.|%2e){2}(\/|$)|\\|:|%5c|%2f/i.test(u) ? null : u;
+    }
     if (context.assetsByPath[u]) { return context.assetsByPath[u]; }
     try {
       var base = String(((store.space.archive || {}).confluence || {}).base_url || "https://placeholder.local");
