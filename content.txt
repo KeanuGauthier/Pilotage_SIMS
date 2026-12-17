@@ -1,0 +1,66 @@
+Confluence Tree Restorer — Présentation & Fonctionnement
+========================================================
+
+1. Objectif de l'outil
+----------------------
+Lorsqu'une page parente contenant des centaines ou des milliers de sous-pages est supprimée dans Confluence Data Center, la récupération manuelle pose deux problèmes majeurs :
+- les pages supprimées doivent être restaurées une par une depuis la corbeille de l'espace, sans leur arborescence d'origine ;
+- les sous-pages qui n'ont pas été supprimées se retrouvent en vrac à la racine de l'espace (détachées de leur parent).
+
+Confluence Tree Restorer automatise intégralement la remise en état : il lit l'arborescence intacte sur un serveur Confluence de backup (en lecture seule), puis restaure et replace chaque page au bon endroit en production sous une page parente cible.
+
+
+2. Fonctionnement dans les grandes lignes
+-----------------------------------------
+L'outil exécute le processus en 4 étapes sécurisées :
+
+Étape 1 — Lecture de l'arborescence sur le serveur de backup (lecture seule)
+  À partir de l'ID de la page racine supprimée sur le serveur de backup, l'outil parcourt toute sa descendance (niveau par niveau, du haut vers le bas) et enregistre un instantané complet de la hiérarchie (backup_tree.json). Aucune écriture n'est jamais effectuée sur le serveur de backup.
+
+Étape 2 — Audit pré-vol en production (lecture seule)
+  Avant la moindre modification en production, l'outil inspecte l'espace cible et compare chaque page du backup avec son état réel en production :
+  - pages présentes dans la corbeille -> à restaurer et rattacher ;
+  - pages déjà actives mais mal placées (ex. en vrac à la racine de l'espace) -> à déplacer uniquement, sans modifier leur contenu ;
+  - pages déjà au bon endroit -> aucune action ;
+  - pages manquantes (purgées définitivement) ou en conflit de titre -> signalées avant exécution.
+  Un résumé complet (plan.json + durée estimée) est affiché et une confirmation explicite ("YES") est demandée avant toute écriture.
+
+Étape 3 — Restauration et reconstruction de l'arborescence
+  L'outil traite les pages du haut vers le bas (les parents toujours avant leurs enfants) :
+  - la page racine supprimée est placée comme enfant de la nouvelle page parente choisie en production ;
+  - les pages en corbeille sont restaurées puis déplacées sous leur parent d'origine ;
+  - les pages déjà actives (y compris celles en vrac à la racine) sont déplacées sous leur parent d'origine en relisant leur contenu et leur titre actuels en production (aucun écrasement, aucun doublon, mode "minorEdit" activé pour éviter d'envoyer des notifications aux utilisateurs).
+
+Étape 4 — Journalisation atomique et annulation exacte (Rollback)
+  Chaque opération réalisée en production est enregistrée immédiatement dans un fichier journal (journal.json). En cas de coupure (Ctrl+C, réseau), l'exécution peut être reprise exactement où elle s'est arrêtée. Si le résultat ne convient pas, le script de rollback annule chaque action dans l'ordre inverse strict (des feuilles vers la racine).
+
+
+3. Gestion des cas particuliers
+-------------------------------
+- Pages déjà restaurées ou en vrac dans l'espace : jamais dupliquées ni écrasées ; elles sont simplement replacées au bon endroit tout en conservant les modifications récentes.
+- Nouvelles pages créées en production (absentes du backup) : jamais touchées ; les sous-pages créées sous une page déplacée suivent automatiquement leur parent.
+- Pages définitivement purgées / introuvables : enregistrées dans le rapport d'anomalies (failures.json) ; leurs enfants sont automatiquement rattachés à l'ancêtre actif le plus proche pour ne laisser aucune branche orpheline.
+- Conflits de titre : si une autre page active porte déjà le même titre dans l'espace, la page en corbeille est ignorée et signalée dans le rapport (aucun écrasement silencieux).
+
+
+4. Garanties de sécurité
+------------------------
+- Backup strictement en lecture seule : le client dédié bloque techniquement toute requête autre que GET.
+- Aucune purge définitive possible : lors d'un rollback, les pages restaurées sont uniquement renvoyées dans la corbeille de l'espace (soft delete), jamais supprimées définitivement.
+- Protection du contenu live : un déplacement est refusé si le contenu live de la page n'a pas pu être relu intégralement.
+- Vérification après déplacement : l'outil contrôle que Confluence a bien rattaché chaque page sous le parent attendu.
+- Protection de la charge serveur : requêtes séquentielles (une à la fois), pause minimale et ralentissement adaptatif (throttling), plus coupe-circuit automatique en cas d'erreurs répétées.
+- Confidentialité : authentification par Personal Access Token (PAT) en HTTPS, tokens automatiquement masqués dans tous les logs.
+
+
+5. Utilisation rapide
+---------------------
+  py install.py                  Installation initiale (.venv, dépendances, fichier .env)
+  py check_connection.py         Test de connexion et de permissions sur backup et prod (lecture seule)
+  py restore_tree.py             Lancement interactif (audit pré-vol + confirmation + restauration)
+  py rollback_restore.py         Annulation complète d'une exécution à partir de son journal.json
+
+Options recommandées en production :
+  --dry-run                      Exécute uniquement l'audit pré-vol (0 écriture en production)
+  --limit 1                      Mode canari : teste la restauration sur 1 seule page avant de lancer le reste
+  --resume <dossier_de_run>      Reprend une exécution interrompue ou poursuit après un test canari
